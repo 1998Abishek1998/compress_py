@@ -81,6 +81,11 @@ def shrink_image(data, max_dim, quality, target_kb=None, webp=False):
     """Return (bytes, ext) or None if Pillow can't read it (e.g. WMF/EMF)."""
     try:
         img = Image.open(io.BytesIO(data))
+        # JPEG only: decode straight at 1/2, 1/4 or 1/8 scale (never below max_dim).
+        # Much faster and less RAM on big photos; LANCZOS still does the final resize.
+        w, h = img.size
+        k = max(w, h)  # box must keep the aspect ratio, or the short side blocks downscaling
+        img.draft("RGB", (-(-w * max_dim // k), -(-h * max_dim // k)))
         img.load()
     except Exception:
         return None

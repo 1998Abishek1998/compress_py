@@ -1,6 +1,6 @@
 # compress_py — Project Analysis
 
-_Updated 2026-12-10: `shrink.py` added; optimizations 1–3 applied._
+_Updated 2026-12-10: `shrink.py` added; optimizations 1–6 applied._
 
 ## Purpose
 
@@ -65,7 +65,7 @@ Before `shrink.py`, the steps didn't connect: the output paths didn't match the 
 - **Process pool start-up costs about 0.1 s.** That doesn't matter for batches, but any script that imports `shrink.main()` needs an `if __name__ == "__main__":` guard, because macOS and Windows start each worker by re-importing the calling script (`test_shrink.py` has one).
 - **Two inputs with the same name and different extensions** (`a.png` and `a.heic` in one folder) both become `a.jpg`, and the last one written wins. This was already true before; with parallel workers, which one survives is now unpredictable.
 - **Whole files are read into memory.** Fine for photos and documents, but a multi-GB file sent to the xz fallback would use that much RAM.
-- **PDFs need Ghostscript**, which isn't installed (`brew install ghostscript`). Without it, PDFs are copied unchanged.
+- **PDFs need Ghostscript.** It's installed on this Mac. On another machine without it, PDFs are copied unchanged.
 - **The `--target-kb` fallback gives up** after 8 shrinks of 20% each (down to about 17% of the original size). That never happens with real photos.
 - **The xz fallback is slow at preset 9e** on large text or binary files. Already-compressed formats (`.zip`, `.mp4`, `.mp3` and so on) now skip it.
 - **GIF animation** is reduced to the first frame.
@@ -74,7 +74,7 @@ Before `shrink.py`, the steps didn't connect: the output paths didn't match the 
 ## generate_with_pics.py (still open)
 
 - **No captions are added**, even though the docstring says they're pre-filled with the filename.
-- **No page breaks**, so "6 per page" isn't guaranteed. A grid is at least 6.75 in tall, and with the heading and intro text it spills across pages.
+- ~~No page breaks~~ Fixed: one grid per page, each chapter on a new page, and the photo row height lowered to 1.75 in. Not yet checked in Word: the fit is based on the math (heading + intro + grid ≈ 7.5 in, against 9 in usable on Letter or A4).
 - **Images are embedded at whatever size they arrive.** It relies on `shrink.py --max-dim 1000` having been run first; otherwise the album goes back to about 90 MB.
 - Aspect ratio comes from the raw pixel size, which is fine as long as the input went through `shrink.py` (rotation is baked in).
 - Empty chapters still produce a heading plus "[No photos found…]" in the album that gets submitted.
@@ -98,14 +98,17 @@ Replace the loop in `main()` with `concurrent.futures.ProcessPoolExecutor().map(
 Add a set such as `{".zip", ".gz", ".xz", ".7z", ".rar", ".mp4", ".mov", ".mp3", ".m4a", ".jpg"}` that goes straight to the copy step. This avoids burning minutes of xz CPU time to save 0%.
 *Done:* `PRECOMPRESSED_EXTS` covers archives (zip, gz, bz2, xz, zst, 7z, rar), video (mp4, mov, mkv, webm, avi) and audio (mp3, m4a, aac, ogg, flac). `.jpg` was left out on purpose: it's an image, so it gets resized rather than copied.
 
-### 4. Install Ghostscript (no code change)
+### 4. Install Ghostscript — DONE
 `brew install ghostscript`. Word's "Save As PDF" often embeds images at their full size, and `/ebook` (150 DPI) usually cuts a photo PDF by 50–80%. It's the last step before upload, so it's worth having.
+*Done:* Ghostscript 10.08.0 installed with Homebrew; `shrink.py` finds `gs` automatically. Measured: a 4-page PDF with 400 DPI photos went from **10.77 MB to 0.87 MB (92% smaller)**, and all pages were intact. PDFs whose images are already at 150 DPI or lower barely shrink, and in that case the never-bigger rule copies the original.
 
-### 5. Downscale in the JPEG decoder (`shrink.py`, 1 line)
+### 5. Downscale in the JPEG decoder — DONE
 Call `img.draft("RGB", (max_dim, max_dim))` right after `Image.open`. For JPEGs, libjpeg then decodes at 1/2, 1/4 or 1/8 size directly, which is 2–4× faster on 12 MP and larger photos and uses much less memory. The visible quality is the same, because LANCZOS still does the final resize.
+*Done:* the decode box keeps the photo's proportions. A square box would do nothing on landscape photos, because Pillow picks the scale from the shorter side. **Measured gain was smaller than estimated:** 0.57 s to 0.42 s at 1600 px and 0.29 s to 0.21 s at 1000 px (about 25–30%), with identical output. With `--target-kb`, most of the time goes into the repeated JPEG encodes, not the decode.
 
-### 6. Add a page break after each grid (`generate_with_pics.py`, 1 line)
+### 6. Add a page break after each grid — DONE
 Call `document.add_page_break()` after each `build_photo_grid`, and lower `PHOTO_ROW_HEIGHT_IN` to about 1.75 so a chapter heading and a grid fit on one page. This gives a predictable layout and a cleaner PDF.
+*Done:* a break between grids and before each chapter. Checked on a sample album (3 chapters, 24 photos): 6 page breaks, as expected.
 
 ### 7. Add captions (`generate_with_pics.py`, 2 lines)
 In `add_caption_cell`, add `cell.paragraphs[0].add_run(img_path.stem)`, centered, at 8 pt. This matches the docstring and saves typing every caption by hand.
