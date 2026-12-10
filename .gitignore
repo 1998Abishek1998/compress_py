@@ -1,1 +1,10 @@
 /venv
+.DS_Store
+__pycache__/
+
+# Generated output and personal photos - never commit these
+shrunk/
+photos/
+photos_small/
+*.docx
+*.pdf
