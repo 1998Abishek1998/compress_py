@@ -231,7 +231,7 @@ PHOTOS_PER_PAGE = 6  # 2 columns x 3 rows, matches the album template
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 
 COL_WIDTH_IN = 3.1
-PHOTO_ROW_HEIGHT_IN = 1.9
+PHOTO_ROW_HEIGHT_IN = 1.75  # heading + intro + 3 rows fit on one Letter/A4 page
 CAPTION_ROW_HEIGHT_IN = 0.35
 BORDER_COLOR = "999999"
 
@@ -344,7 +344,9 @@ def build_folder_section(document, folder_key, images):
         add_story_paragraph(document, "[No photos found in this folder yet.]", italic=True, size=9)
     else:
         pages = chunk(images, PHOTOS_PER_PAGE)
-        for page_imgs in pages:
+        for i, page_imgs in enumerate(pages):
+            if i:
+                document.add_page_break()  # one 6-photo grid per page
             build_photo_grid(document, page_imgs)
 
     if outro:
@@ -382,7 +384,9 @@ def main():
     run.bold = True
     document.add_page_break()
 
-    for folder_key, images in sections:
+    for i, (folder_key, images) in enumerate(sections):
+        if i:
+            document.add_page_break()  # each chapter starts on a new page
         build_folder_section(document, folder_key, images)
 
     document.save(OUTPUT_FILE)
