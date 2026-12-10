@@ -11,6 +11,7 @@ What happens per file type:
   images (jpg png webp bmp tif gif heic*)  rotate per EXIF, resize, re-encode
   .docx .pptx .xlsx                        same treatment for every embedded image
   .pdf                                     Ghostscript /ebook (only if `gs` is installed)
+  .zip .mp4 .mp3 etc. (already compressed) copied as-is
   anything else                            lossless xz (LZMA preset 9e) -> FILE.xz
 
 Rule for every file: the output is never bigger than the input. If
@@ -28,6 +29,7 @@ Requires: pip install Pillow     (*heic needs: pip install pillow-heif)
 """
 
 import argparse
+import concurrent.futures
 import io
 import lzma
 import re
@@ -48,6 +50,9 @@ except ImportError:
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif", ".heic", ".heif"}
 OFFICE_EXTS = {".docx", ".pptx", ".xlsx"}
+# Already compressed: xz would burn CPU for ~0% gain, so copy as-is.
+PRECOMPRESSED_EXTS = {".zip", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".7z", ".rar",
+                      ".mp4", ".mov", ".mkv", ".webm", ".avi", ".mp3", ".m4a", ".aac", ".ogg", ".flac"}
 MEDIA_RE = re.compile(r"^(word|ppt|xl)/media/[^/]+$")
 MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 MIN_QUALITY = 30
@@ -197,6 +202,8 @@ def shrink_file(src, dst_dir, args):
         elif ext == ".pdf":
             shrink_pdf(src, tmp_out)
             dst = dst_dir / src.name
+        elif ext in PRECOMPRESSED_EXTS:
+            dst = dst_dir / src.name           # falls through to the copy below
         else:
             tmp_out.write_bytes(lzma.compress(src.read_bytes(), preset=9 | lzma.PRESET_EXTREME))
             dst = dst_dir / (src.name + ".xz")
@@ -224,6 +231,15 @@ def iter_inputs(paths):
             print(f"skip (not found): {p}")
 
 
+def _work(job):
+    """Runs in a worker process. Returns (dst, None) or (None, error message)."""
+    src, rel, out_root, args = job
+    try:
+        return shrink_file(src, out_root / rel, args), None
+    except Exception as e:
+        return None, str(e)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Shrink images, Office docs, PDFs and anything else.")
     ap.add_argument("inputs", nargs="+")
@@ -237,17 +253,18 @@ def main(argv=None):
     out_root = Path(args.outdir).resolve()
     before = after = n = 0
     print(f"{'File':<44} {'Before':>10} {'After':>10}")
-    for src, rel in iter_inputs(args.inputs):
-        if out_root in src.resolve().parents:
-            continue                           # don't re-shrink our own output
-        try:
-            dst = shrink_file(src, out_root / rel, args)
-        except Exception as e:
-            print(f"{src.name:<44} ERROR: {e}")
-            continue
-        b, a = src.stat().st_size, dst.stat().st_size
-        before, after, n = before + b, after + a, n + 1
-        print(f"{str(rel / src.name)[-44:]:<44} {b / 1024:>8.0f}KB {a / 1024:>8.0f}KB")
+    jobs = [(src, rel, out_root, args) for src, rel in iter_inputs(args.inputs)
+            if out_root not in src.resolve().parents]   # don't re-shrink our own output
+
+    with concurrent.futures.ProcessPoolExecutor() as pool:   # one worker per CPU core
+        results = pool.map(_work, jobs)
+        for (src, rel, _, _), (dst, err) in zip(jobs, results):
+            if err:
+                print(f"{src.name:<44} ERROR: {err}")
+                continue
+            b, a = src.stat().st_size, dst.stat().st_size
+            before, after, n = before + b, after + a, n + 1
+            print(f"{str(rel / src.name)[-44:]:<44} {b / 1024:>8.0f}KB {a / 1024:>8.0f}KB")
 
     if n:
         print(f"\n{n} files: {before / 2**20:.2f} MB -> {after / 2**20:.2f} MB "

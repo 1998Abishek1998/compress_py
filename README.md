@@ -62,9 +62,12 @@ python shrink.py INPUT [INPUT ...] [-o OUTDIR] [options]
 | `.jpg .jpeg .png .webp .bmp .tif .tiff .gif .heic` | Rotated upright using the phone's orientation info, resized, re-saved as JPEG (PNG if the image has real transparency). The date taken is kept. |
 | `.docx .pptx .xlsx` | Every image inside is shrunk the same way. The document still opens normally. |
 | `.pdf` | Compressed with Ghostscript at the `/ebook` setting (about 150 DPI). Without Ghostscript, the PDF is copied unchanged. |
+| `.zip .gz .7z .rar .mp4 .mov .mp3 .m4a` etc. | Already compressed, so copied as-is |
 | Anything else | Lossless xz compression, saved as `FILE.xz` (unpack with `xz -d FILE.xz`) |
 
 Safety rule: **an output file is never bigger than its input.** If shrinking doesn't help, the original is copied unchanged.
+
+Files are processed in parallel, one per CPU core, so large folders finish several times faster.
 
 ### Examples
 
@@ -104,7 +107,7 @@ At the end, the script prints a table with each file's size before and after, pl
    python shrink.py photos -o photos_small --max-dim 1000 --target-kb 300
    ```
    This creates `photos_small/photos/<chapter>/...`.
-3. In `generate_with_pics.py`, set `IMAGES_DIR_RAW = "./photos_small/photos"`, check `FOLDER_ORDER` and the chapter text, then run:
+3. `generate_with_pics.py` reads `./photos_small/photos` by default, so there's no path to edit. Check `FOLDER_ORDER` and the chapter text, then run:
    ```bash
    python generate_with_pics.py
    ```

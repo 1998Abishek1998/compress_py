@@ -1,115 +1,122 @@
 # compress_py — Project Analysis
 
-_Analyzed 2026-12-10._
+_Updated 2026-12-10: `shrink.py` added; optimizations 1–3 applied._
 
 ## Purpose
 
-Three standalone Python scripts that prepare photo evidence for an IRCC spousal (open work permit) application:
+Python tools that prepare photo evidence for an IRCC spousal (open work permit) application: shrink photos and documents to fit the upload limits, and build a chaptered Word photo album.
 
-1. Shrink loose photos so they fit IRCC upload limits.
-2. Build a chaptered Word photo album from those photos.
-3. Shrink a finished `.docx` by re-encoding the images inside it.
+## Current state
 
-No git repo, no tests, no `requirements.txt`. Dependencies live in `venv/` (Python 3.9-era pip 21.2.4): Pillow 11.3.0, python-docx 1.2.0, lxml 6.1.1.
+| Path | Status | Role |
+|------|--------|------|
+| `shrink.py` (~250 lines) | **Active** | One tool for images, `.docx`/`.pptx`/`.xlsx`, PDF, and any other file |
+| `test_shrink.py` | **Active** | Self-check for `shrink.py`; passes |
+| `generate_with_pics.py` (393 lines) | **Active** | Builds `Photo_Album_Filled.docx` from chapter folders |
+| `README.md` | **Active** | Setup, usage, and the album workflow |
+| `compress.py` | **Replaced** by `shrink.py` | Can be deleted |
+| `compress_docs.py` | **Replaced** by `shrink.py` | Can be deleted |
+| `venv/` | Ignored by git | Pillow 11.3.0, python-docx 1.2.0, lxml 6.1.1, Python 3.9.6 |
 
-## Layout
+- The project is now a git repo (2 commits). `.gitignore` covers only `/venv`; `.DS_Store` is still untracked.
+- The sample photos (`pics/`) and the generated `.docx` files are no longer in the folder.
+- There is no `requirements.txt`. The README's `pip install` line covers it for now.
 
-| Path | Role |
-|------|------|
-| `compress.py` (103 lines) | Batch-compress the images in a folder |
-| `generate_with_pics.py` (393 lines) | Build `Photo_Album_Filled.docx` from chapter folders |
-| `compress_docs.py` (210 lines) | Re-compress the images in `word/media/` of a `.docx` (CLI) |
-| `pics/*.jpeg` | 9 sample photos, 1236×1600, about 270–305 KB each |
-| `pics/pics/compressed/*.jpg` | Output of `compress.py` |
-| `venv/` | Local virtualenv, sitting inside the project |
-
-Generated `.docx` files seen at the start of the analysis (no longer on disk when this was written):
-`Photo_Album_Filled.docx` (94 MB), `re.docx` (66 MB), `your_file_compressed.docx` (66 MB).
-
-## Intended pipeline
+## Pipeline
 
 ```
-raw photos ──compress.py──▶ compressed/<chapter>/*.jpg
-          ──generate_with_pics.py──▶ Photo_Album_Filled.docx (94 MB)
-          ──compress_docs.py──▶ smaller .docx (66 MB, about 30% saved)
-          ──Word "Save As PDF"──▶ IRCC upload
+photos/<chapter>/*.jpg
+   └─ shrink.py --max-dim 1000 --target-kb 300 ─▶ photos_small/photos/<chapter>/
+        └─ generate_with_pics.py (reads photos_small/photos by default) ─▶ Photo_Album_Filled.docx
+             └─ Word: Save As PDF ─▶ shrink.py (Ghostscript) ─▶ IRCC upload
 ```
 
-The steps don't connect as configured. `compress.py` writes to `pics/pics/compressed/` with no chapter subfolders. `generate_with_pics.py` reads `./photos/compressed/<chapter>/`, which doesn't exist.
+Before `shrink.py`, the steps didn't connect: the output paths didn't match the input paths, and the album was 94 MB. They connect now: `IMAGES_DIR_RAW` in `generate_with_pics.py` defaults to `./photos_small/photos`, the folder the README's `shrink.py` command produces.
 
 ---
 
-## compress.py
+## shrink.py
 
-Resizes so the longest side is at most 1600 px. Then it saves as JPEG at quality 90 and lowers the quality by 5 until the file is under 400 KB or the quality reaches 40.
+### What it fixed from the old scripts
 
-### Bugs
-- **The output is bigger than the input.** Every sample grew by about 28% (for example `1.jpeg` 288 KB became `1.jpg` 372 KB). The originals are already 1236×1600, so no resize happens. A re-encode at q90 is under 400 KB, so the loop stops right there. Nothing compares the result with the source.
-  Fix: if the source is already under `TARGET_KB` and within `MAX_DIMENSION`, copy it as is (or keep whichever file is smaller).
-- **Odd output path.** `OUTPUT_DIR = SOURCE_DIR / "pics/compressed"` produces `pics/pics/compressed`. It was probably meant to be `SOURCE_DIR / "compressed"`.
-- **Paths depend on the working directory.** `Path("../compress_py/pics")` works only when you run the script from inside `compress_py/`. `generate_with_pics.py` already uses the right pattern: `Path(__file__).resolve().parent`.
-- **EXIF orientation is ignored.** Phone photos that rely on the EXIF rotation tag come out sideways, because `convert("RGB")` and the re-save drop the tag. Call `ImageOps.exif_transpose(img)` before resizing.
-- **Transparent PNGs get a black background.** `convert("RGB")` on RGBA images turns transparent areas black.
-- **The file is written up to 11 times per image.** Each quality step writes to disk. Encoding into an `io.BytesIO` would avoid this; `compress_docs.py` already works that way.
+| Old problem | Where it was | How `shrink.py` handles it |
+|-------------|--------------|----------------------------|
+| Output bigger than input (+28% on the samples) | `compress.py` | A file is never larger than its input; otherwise the original is copied |
+| Odd output path `pics/pics/compressed` | `compress.py` | `-o OUTDIR` that mirrors the input folder layout |
+| Path relative to the working directory | `compress.py` | Paths come from the command line |
+| Phone photos sideways (EXIF rotation ignored) | all | `ImageOps.exif_transpose` |
+| EXIF stripped (capture date lost) | `compress.py` | EXIF kept, minus the rotation tag |
+| Transparent PNGs got a black background | `compress.py` | Detects transparency; fully opaque RGBA images go to JPEG, see-through ones stay PNG |
+| Up to 11 disk writes per image | `compress.py` | Encodes in memory; binary search on quality (about 4–6 encodes) |
+| Re-encoded image could be bigger | `compress_docs.py` | Each embedded image is kept only if it's smaller |
+| Renaming a PNG to JPG could clash with an existing file | `compress_docs.py` | Picks a unique name (`image1_1.jpg`) |
+| References rewritten by plain substring match | `compress_docs.py` | Regex anchored on `media/` and the closing quote |
+| Only handled .docx | `compress_docs.py` | Also .pptx and .xlsx, plus PDF and a lossless fallback |
+| Unused import, docstring with the wrong filename | both | Gone |
 
-### Minor
-- The docstring says `python compress_photos.py`, but the file is `compress.py`.
-- It doesn't recurse into subfolders, so it can't produce the chapter layout that `generate_with_pics.py` expects.
-- EXIF metadata, including the capture date, is stripped. For relationship evidence the original dates can be worth keeping, so consider passing `exif=` when saving.
+### Measured
 
-## generate_with_pics.py
+- A 12 MP JPEG (8 MB) became **491 KB in 0.44 s**, or **393 KB in 0.67 s** with `--target-kb 400`. This was on a noise image; real photos compress better.
+- Self-check on generated test files: a 13 MB .docx became 182 KB, and a 14.8 MB PNG became 149 KB.
+- **Parallel batch:** 40 photos of 12 MP each (315 MB) became 11.4 MB in **6.2 s, compared with 23.2 s on one core** (3.8× faster on 8 cores; JPEG encoding and disk access limit further gains).
 
-Builds a blank `Document()`: a title page, then one section per entry in `FOLDER_ORDER`, each with a heading, an intro paragraph, 2×3 photo grids and an outro paragraph.
+### Known limitations
 
-### Bugs
-- **`IMAGES_DIR_RAW = "./photos/compressed"` doesn't exist.** As configured, the script stops with "Folder not found".
-- **No captions.** The docstring says each caption is "pre-filled with the photo's filename". `add_caption_cell` only draws borders and adds no text.
-- **"6 photos per page" isn't enforced.** There are no page breaks between grids or chapters. Each grid is at least 3 × (1.9 + 0.35) = 6.75 in tall, and with the heading and intro text it often spills across pages, so layout depends on Word's reflow.
-- **Images are embedded at full resolution.** A cell shows a photo about 3 in wide, so 1600 px is about 500 DPI. Around 900 px (about 300 DPI) would look the same. **This is the main reason the album is 94 MB.** Resizing before `add_picture` (or setting `compress.py`'s `MAX_DIMENSION` to about 1000) would make `compress_docs.py` unnecessary.
-- **Rotated phone photos are a risk.** The aspect ratio is calculated from the raw pixel size. If the EXIF orientation is 90° or 270°, width and height are swapped and the photo appears sideways or squashed.
+- **Process pool start-up costs about 0.1 s.** That doesn't matter for batches, but any script that imports `shrink.main()` needs an `if __name__ == "__main__":` guard, because macOS and Windows start each worker by re-importing the calling script (`test_shrink.py` has one).
+- **Two inputs with the same name and different extensions** (`a.png` and `a.heic` in one folder) both become `a.jpg`, and the last one written wins. This was already true before; with parallel workers, which one survives is now unpredictable.
+- **Whole files are read into memory.** Fine for photos and documents, but a multi-GB file sent to the xz fallback would use that much RAM.
+- **PDFs need Ghostscript**, which isn't installed (`brew install ghostscript`). Without it, PDFs are copied unchanged.
+- **The `--target-kb` fallback gives up** after 8 shrinks of 20% each (down to about 17% of the original size). That never happens with real photos.
+- **The xz fallback is slow at preset 9e** on large text or binary files. Already-compressed formats (`.zip`, `.mp4`, `.mp3` and so on) now skip it.
+- **GIF animation** is reduced to the first frame.
+- **Lossy PNG is not used.** Opaque PNGs become JPEG, but screenshots with transparency stay lossless PNG, which can still be large.
 
-### Minor
-- The docstring mentions "the Photo Album template", but no template is loaded.
-- Personal data (full names and the relationship narrative) is hardcoded in the source. That's fine for private use, but avoid committing it to a public repo.
-- Chapter key typo: `marrige`. It matches the folder name on disk, so leave it unless you rename both.
-- The `else` branch with `[No photos found…]` runs for empty or missing folders. It shows a heading with a placeholder in the final album, which is probably not what you want in a submission. Skipping empty chapters is cleaner.
+## generate_with_pics.py (still open)
 
-## compress_docs.py
-
-This is the most solid script. It opens the `.docx` zip, re-encodes `word/media/*` (resize plus JPEG q75, or PNG if the image has alpha, is a GIF, or `--keep-png` is set), and rewrites the `.rels` files and `[Content_Types].xml` entries for any PNG that becomes JPG.
-
-### Bugs and risks
-- **It doesn't check that the result is smaller.** An already-optimized JPEG re-encoded at q75 with `progressive=True` can come out bigger. Keep the original bytes when `len(new) >= len(data)`.
-- **Renamed files can collide.** If `image1.png` becomes `image1.jpg` while `image1.jpg` already exists, the zip gets duplicate entries and the document may be corrupt. Rare, but there is no guard.
-- **References are rewritten with plain substring replacement.** `text.replace("image1.png", "image1.jpg")` is applied to every `.xml` and `.rels` file. Word's `imageN` naming makes a false match unlikely, but a regex anchored on `media/` would be safer.
-- **EXIF orientation:** same issue as above.
-- **GIF animation is lost.** Only the first frame is kept, saved as PNG.
-- **Limited savings (94 MB to 66 MB, about 30%).** The images were already 1600 px, so only the change from q90 to q75 helped. Pass `--max-dim 1000` to get far more.
-
-### Minor
-- The docstring says `compress_docx.py`; the file is `compress_docs.py`.
-- `shutil` is imported and never used.
-- The `elif name.startswith(MEDIA_PREFIX)` branch does the same thing as the `else` read and can be merged.
+- **No captions are added**, even though the docstring says they're pre-filled with the filename.
+- **No page breaks**, so "6 per page" isn't guaranteed. A grid is at least 6.75 in tall, and with the heading and intro text it spills across pages.
+- **Images are embedded at whatever size they arrive.** It relies on `shrink.py --max-dim 1000` having been run first; otherwise the album goes back to about 90 MB.
+- Aspect ratio comes from the raw pixel size, which is fine as long as the input went through `shrink.py` (rotation is baked in).
+- Empty chapters still produce a heading plus "[No photos found…]" in the album that gets submitted.
+- Personal data (names and the relationship story) is hardcoded. Keep this repo private.
 
 ---
 
-## Cross-cutting issues
+## Optimization recommendations
 
-- **Duplicate logic.** The resize-and-JPEG code exists in both `compress.py` and `compress_docs.py`, with different defaults (q90 to q40 with a size target, versus a fixed q75). Pick one helper if the scripts ever share a package. For three single-use scripts the duplication is acceptable.
-- **Settings are hardcoded.** `compress.py` and `generate_with_pics.py` are configured by editing constants, while `compress_docs.py` uses argparse. That's acceptable for personal scripts, but the defaults are wrong, as described above.
-- **No dependency manifest.** Add a two-line `requirements.txt`:
-  ```
-  Pillow
-  python-docx
-  ```
-- **Housekeeping.** `venv/`, `.DS_Store` and about 230 MB of generated `.docx` files sat next to the source. Add a `.gitignore` before any `git init`.
-- **No checks.** No tests or self-checks. The PNG-to-JPG rename in `compress_docs.py` is the riskiest logic, and one small test that runs it on a tiny generated `.docx` and reopens the result with `python-docx` would cover it.
+Ranked by value for effort.
 
-## Highest-value fixes, in order
+### 1. Use about 1000 px for the album — DONE
+Photos printed 3 inches wide need about 900 px (300 DPI). At 1600 px, files are about 2.5 times bigger for no visible gain. Run `--max-dim 1000 --target-kb 300` before building the album. Expected result: a roughly 25–35 MB `.docx` instead of 94 MB, and a PDF far smaller again.
+*Done:* `generate_with_pics.py` now defaults to `./photos_small/photos`, with a comment showing the exact `shrink.py` command. The README workflow uses the same command.
 
-1. `compress.py`: skip or copy files that are already small enough, so outputs stop growing.
-2. `compress.py`: set `MAX_DIMENSION` to about 1000 and fix `OUTPUT_DIR`. This alone should shrink the album to about a third of its size and makes `compress_docs.py` optional.
-3. `generate_with_pics.py`: point `IMAGES_DIR_RAW` at the real folder and add a page break after each grid.
-4. All three scripts: call `ImageOps.exif_transpose` after opening an image.
-5. `compress_docs.py`: keep the original image when the re-encode isn't smaller, and guard against rename collisions.
-6. Add `requirements.txt` and `.gitignore`.
+### 2. Process files in parallel — DONE
+Replace the loop in `main()` with `concurrent.futures.ProcessPoolExecutor().map(...)`. On 8 cores, this should be roughly 6× faster on photo folders. It only matters for large batches (more than about 100 photos).
+*Done:* `ProcessPoolExecutor` with one worker per core; results print in input order. Measured 3.8× faster (23.2 s to 6.2 s for 40 photos of 12 MP each).
+
+### 3. Skip already-compressed files in the fallback — DONE
+Add a set such as `{".zip", ".gz", ".xz", ".7z", ".rar", ".mp4", ".mov", ".mp3", ".m4a", ".jpg"}` that goes straight to the copy step. This avoids burning minutes of xz CPU time to save 0%.
+*Done:* `PRECOMPRESSED_EXTS` covers archives (zip, gz, bz2, xz, zst, 7z, rar), video (mp4, mov, mkv, webm, avi) and audio (mp3, m4a, aac, ogg, flac). `.jpg` was left out on purpose: it's an image, so it gets resized rather than copied.
+
+### 4. Install Ghostscript (no code change)
+`brew install ghostscript`. Word's "Save As PDF" often embeds images at their full size, and `/ebook` (150 DPI) usually cuts a photo PDF by 50–80%. It's the last step before upload, so it's worth having.
+
+### 5. Downscale in the JPEG decoder (`shrink.py`, 1 line)
+Call `img.draft("RGB", (max_dim, max_dim))` right after `Image.open`. For JPEGs, libjpeg then decodes at 1/2, 1/4 or 1/8 size directly, which is 2–4× faster on 12 MP and larger photos and uses much less memory. The visible quality is the same, because LANCZOS still does the final resize.
+
+### 6. Add a page break after each grid (`generate_with_pics.py`, 1 line)
+Call `document.add_page_break()` after each `build_photo_grid`, and lower `PHOTO_ROW_HEIGHT_IN` to about 1.75 so a chapter heading and a grid fit on one page. This gives a predictable layout and a cleaner PDF.
+
+### 7. Add captions (`generate_with_pics.py`, 2 lines)
+In `add_caption_cell`, add `cell.paragraphs[0].add_run(img_path.stem)`, centered, at 8 pt. This matches the docstring and saves typing every caption by hand.
+
+### 8. Housekeeping
+- Delete `compress.py` and `compress_docs.py`.
+- Add `.DS_Store`, `shrunk/` and `*.docx` to `.gitignore`. Generated albums contain personal photos.
+- Add a `requirements.txt` containing `Pillow` and `python-docx`.
+
+### Skip these; not worth it for this project
+- **mozjpeg** (about 5–10% smaller JPEGs). Only libjpeg-turbo is installed, it would mean shelling out to a separate tool, and the gain is marginal compared with item 1.
+- **AVIF/WebP output.** It's already available with `--webp`, but IRCC doesn't accept it.
+- **zstd instead of xz.** It's faster but compresses slightly worse, and it's an extra dependency. xz is in the standard library.
+- **Lossy PNG (pngquant-style).** Opaque PNGs already become JPEG. Add it only if large transparent screenshots show up.
