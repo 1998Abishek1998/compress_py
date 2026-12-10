@@ -3,13 +3,14 @@ Fills the Photo Album template with real images, organized into chaptered
 sections by relationship-timeline folder, each with a short story summary
 at the start and end of the section.
 
-Setup (run once - reuse the same venv you made for compress_photos.py):
+Setup (run once - same venv as shrink.py):
     pip install python-docx Pillow
 
 Usage:
     1. Activate your venv if it isn't already active.
-    2. Edit IMAGES_DIR_RAW below to point at your COMPRESSED photos folder
-       (the "compressed" folder created by compress_photos.py). It should
+    2. Shrink your photos first (see README):
+         python shrink.py photos -o photos_small --max-dim 1000 --target-kb 300
+       IMAGES_DIR_RAW below already points at the result. It should
        contain one subfolder per chapter (start_of_relation, office_times,
        dating_period, marrige, honeymoon, with_my_family, she_went_away,
        tour, mountains, video_calls, chats).
@@ -38,9 +39,7 @@ from docx.oxml import OxmlElement
 
 # ---- 1. EDIT THIS -------------------------------------------------------
 
-# Path is resolved relative to THIS SCRIPT'S location, same idea as
-# compress_photos.py. Point it at the "compressed" folder that contains
-# the chapter subfolders.
+# Folder containing the chapter subfolders, relative to THIS SCRIPT'S location.
 # Output of: python shrink.py photos -o photos_small --max-dim 1000 --target-kb 300
 # (~1000 px is plenty for 3"-wide photos; 1600 px makes the album ~2.5x bigger)
 IMAGES_DIR_RAW = "./photos_small/photos"
@@ -282,6 +281,9 @@ def add_caption_cell(cell, img_path):
         return
 
     set_cell_border(cell, edges=("bottom", "left", "right"))
+    p = cell.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.add_run(img_path.stem).font.size = Pt(8)  # placeholder: replace with the real caption in Word
 
 
 def load_images(folder):
