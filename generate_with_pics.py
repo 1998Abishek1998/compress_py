@@ -41,7 +41,9 @@ from docx.oxml import OxmlElement
 # Path is resolved relative to THIS SCRIPT'S location, same idea as
 # compress_photos.py. Point it at the "compressed" folder that contains
 # the chapter subfolders.
-IMAGES_DIR_RAW = "./photos/compressed"
+# Output of: python shrink.py photos -o photos_small --max-dim 1000 --target-kb 300
+# (~1000 px is plenty for 3"-wide photos; 1600 px makes the album ~2.5x bigger)
+IMAGES_DIR_RAW = "./photos_small/photos"
 
 APPLICANT_NAME = "Abishek Timsina"
 SPOUSE_NAME = "Rupa Aryal"
